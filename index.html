@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#0b1026" />
+    <meta name="description" content="Flappy Hand — điều khiển chú chim bằng cử chỉ bàn tay. AI nhận diện tay (YOLO11n-pose + MLP) chạy ngay trên trình duyệt." />
+    <title>Flappy Hand — Điều khiển bằng bàn tay</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐦</text></svg>" />
+
+    <!-- Bật cross-origin isolation (cho phép AI chạy đa luồng) qua service worker -->
+    <script>
+        (function () {
+            if (window.crossOriginIsolated || !window.isSecureContext || !("serviceWorker" in navigator)) return;
+            navigator.serviceWorker.register("./coi-sw.js").then(function () {
+                return navigator.serviceWorker.ready;
+            }).then(function () {
+                if (!navigator.serviceWorker.controller && !sessionStorage.getItem("coi-reloaded")) {
+                    sessionStorage.setItem("coi-reloaded", "1");
+                    location.reload();
+                }
+            }).catch(function (e) { console.warn("COI service worker:", e); });
+        })();
+    </script>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" crossorigin="anonymous" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="anonymous" />
+    <link rel="stylesheet" crossorigin="anonymous"
+        href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" />
+    <link rel="stylesheet" href="./css/style.css?v=2" />
+</head>
+<body>
+    <canvas id="game" aria-label="Màn hình game Flappy Hand"></canvas>
+
+    <!-- ============ THANH CÔNG CỤ ============ -->
+    <div id="toolbar" class="hidden">
+        <button class="icon-btn" id="btn-pause" title="Tạm dừng (P)">⏸</button>
+        <button class="icon-btn" id="btn-mute" title="Âm thanh (M)">🔊</button>
+        <button class="icon-btn" id="btn-settings" title="Cài đặt">⚙️</button>
+        <button class="icon-btn" id="btn-fullscreen" title="Toàn màn hình">⛶</button>
+    </div>
+
+    <!-- ============ KHUNG CAMERA + AI ============ -->
+    <aside id="cam-card" class="hud-panel hidden">
+        <div class="cam-head">
+            <span class="cam-pill-state" id="cam-pill-state">Đang khởi động…</span>
+            <button class="cam-mini-btn" id="btn-cam-compact" type="button" title="Thu gọn / mở rộng camera">▾</button>
+        </div>
+        <div class="cam-body">
+            <div class="cam-view">
+                <video id="cam" playsinline muted autoplay></video>
+                <canvas id="cam-overlay"></canvas>
+                <div class="cam-badge" id="cam-badge">Đang khởi động…</div>
+                <div class="cam-big" id="cam-big"></div>
+            </div>
+            <div class="gestures">
+                <div class="g-row" data-g="pinch">
+                    <span class="g-ico">👌</span>
+                    <span class="g-name">Chụm · Nhảy</span>
+                    <div class="g-bar"><i></i></div>
+                    <b class="g-pct">0%</b>
+                </div>
+                <div class="g-row" data-g="open">
+                    <span class="g-ico">🖐️</span>
+                    <span class="g-name">Mở · Nhả</span>
+                    <div class="g-bar"><i></i></div>
+                    <b class="g-pct">0%</b>
+                </div>
+                <div class="g-row" data-g="fist">
+                    <span class="g-ico">✊</span>
+                    <span class="g-name">Nắm · Tăng tốc</span>
+                    <div class="g-bar"><i></i></div>
+                    <b class="g-pct">0%</b>
+                </div>
+            </div>
+        </div>
+        <div class="cam-meta"><span id="cam-backend">—</span><span id="cam-fps">—</span></div>
+    </aside>
+
+    <!-- Nút tăng tốc cho màn hình cảm ứng (khi chơi không camera) -->
+    <button id="touch-boost" class="hidden" aria-label="Tăng tốc">✊<small>Giữ để tăng tốc</small></button>
+
+    <!-- ============ MÀN HÌNH BẮT ĐẦU ============ -->
+    <section id="screen-start" class="screen">
+        <div class="start-wrap">
+            <div class="logo">
+                <svg class="logo-bird" viewBox="0 0 64 56" width="58" height="52" aria-hidden="true">
+                    <defs>
+                        <radialGradient id="lb-body" cx="35%" cy="30%" r="70%">
+                            <stop offset="0%" stop-color="#fff48a"/>
+                            <stop offset="55%" stop-color="#ffc61a"/>
+                            <stop offset="100%" stop-color="#ee8a00"/>
+                        </radialGradient>
+                        <linearGradient id="lb-wing" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#fff0a6"/>
+                            <stop offset="100%" stop-color="#d97f00"/>
+                        </linearGradient>
+                    </defs>
+                    <ellipse cx="10" cy="24" rx="9" ry="4" transform="rotate(-22 10 24)" fill="#d97f00"/>
+                    <ellipse cx="9" cy="30" rx="9" ry="4" fill="#d97f00"/>
+                    <ellipse cx="30" cy="28" rx="21" ry="17" fill="url(#lb-body)" stroke="rgba(60,30,0,0.3)" stroke-width="2"/>
+                    <ellipse cx="34" cy="35" rx="12" ry="8" fill="#fff7d6" opacity="0.92"/>
+                    <circle cx="35" cy="31" r="3.5" fill="#ff8fa3" opacity="0.55"/>
+                    <ellipse cx="39" cy="22" rx="7.2" ry="7.8" fill="#fff" stroke="rgba(30,20,40,0.55)" stroke-width="1.5"/>
+                    <circle cx="41.5" cy="22" r="3.4" fill="#1b1b2f"/>
+                    <circle cx="42.8" cy="20.4" r="1.3" fill="#fff"/>
+                    <path d="M44 25 Q57 23 60 28.5 L45 30 Z" fill="#ff8d22"/>
+                    <path d="M45 30 L57.5 30 Q53 36 45 34.5 Z" fill="#de540c"/>
+                    <ellipse cx="22" cy="30" rx="11.5" ry="6.8" transform="rotate(-14 22 30)" fill="url(#lb-wing)" stroke="rgba(60,30,0,0.28)" stroke-width="1.5"/>
+                </svg>
+                <h1><span>FLAPPY</span><span class="grad">HAND</span></h1>
+            </div>
+            <p class="tagline">Điều khiển chú chim bằng <b>cử chỉ bàn tay</b> — AI tự huấn luyện, chạy ngay trên trình duyệt của bạn.</p>
+
+            <div class="howto">
+                <div class="how glass">
+                    <div class="how-ico">👌</div>
+                    <h3>Chụm tay</h3>
+                    <p>Chụm ngón cái với ngón trỏ để <b>vỗ cánh</b></p>
+                </div>
+                <div class="how glass">
+                    <div class="how-ico">🖐️</div>
+                    <h3>Mở tay</h3>
+                    <p>Thả lỏng bàn tay để <b>nhả</b>, chuẩn bị nhảy tiếp</p>
+                </div>
+                <div class="how glass">
+                    <div class="how-ico">✊</div>
+                    <h3>Nắm đấm</h3>
+                    <p>Nắm chặt tay để <b>phóng tăng tốc</b> — giữ độ cao &amp; điểm ×2!</p>
+                </div>
+            </div>
+
+            <div class="skins" id="skins" aria-label="Chọn màu chim"></div>
+
+            <div class="gfx-switch" role="group" aria-label="Chế độ đồ họa">
+                <button type="button" class="gfx-opt active" id="btn-gfx-lite">⚡ Tối giản · Siêu mượt AI</button>
+                <button type="button" class="gfx-opt" id="btn-gfx-full">✨ Đầy đủ · Ngày &amp; Đêm</button>
+            </div>
+
+            <div class="actions">
+                <button class="btn primary" id="btn-play-cam">🎥 Bật camera &amp; chơi</button>
+                <button class="btn ghost" id="btn-play-key">⌨️ Chơi bằng phím / chạm</button>
+            </div>
+
+            <div class="ai-status glass" id="ai-status">
+                <div class="ai-line"><span class="dot"></span><span id="ai-text">Đang tải AI nhận diện bàn tay…</span></div>
+                <div class="progress"><i id="ai-progress"></i></div>
+            </div>
+
+            <p class="hint-keys">Phím tắt: <kbd>Space</kbd> nhảy · <kbd>Shift</kbd> tăng tốc · <kbd>P</kbd> tạm dừng · <kbd>M</kbd> tắt tiếng</p>
+            <p class="credit">Đồ án 2 · CSC00006 Giới thiệu ngành Trí tuệ nhân tạo · Model: YOLO11n-pose (21 khớp tay) + MLP phân loại cử chỉ</p>
+        </div>
+    </section>
+
+    <!-- ============ SẴN SÀNG ============ -->
+    <section id="overlay-ready" class="overlay hidden">
+        <div class="ready-card">
+            <div class="ready-title">Sẵn sàng!</div>
+            <div class="ready-hand" id="ready-hand">👌</div>
+            <div class="ready-sub" id="ready-sub">Chụm tay để cất cánh</div>
+        </div>
+    </section>
+
+    <!-- ============ TẠM DỪNG ============ -->
+    <section id="overlay-pause" class="overlay hidden">
+        <div class="panel glass">
+            <h2 id="pause-title">Tạm dừng</h2>
+            <p id="pause-sub">Nghỉ một chút nhé!</p>
+            <div class="actions">
+                <button class="btn primary" id="btn-resume">▶ Tiếp tục</button>
+                <button class="btn ghost" id="btn-home">🏠 Màn hình chính</button>
+            </div>
+        </div>
+    </section>
+
+    <!-- ============ KẾT THÚC ============ -->
+    <section id="panel-over" class="overlay hidden">
+        <div class="panel glass over">
+            <h2 class="over-title">Game Over</h2>
+            <div class="medal" id="medal"></div>
+            <div class="scores">
+                <div><small>Điểm</small><b id="over-score">0</b></div>
+                <div><small>Kỷ lục</small><b id="over-best">0</b></div>
+            </div>
+            <div class="new-best hidden" id="new-best">🏆 Kỷ lục mới!</div>
+            <div class="stats">
+                <div><span>👌</span><b id="st-flaps">0</b><small>lần chụm</small></div>
+                <div><span>✊</span><b id="st-boost">0s</b><small>tăng tốc</small></div>
+                <div><span>💎</span><b id="st-gems">0</b><small>kim cương</small></div>
+                <div><span>🚩</span><b id="st-pipes">0</b><small>ống vượt qua</small></div>
+            </div>
+            <div class="actions">
+                <button class="btn primary" id="btn-again">🔁 Chơi lại</button>
+                <button class="btn ghost" id="btn-home2">🏠 Màn hình chính</button>
+            </div>
+            <p class="over-hint" id="over-hint">…hoặc chụm tay để chơi lại</p>
+        </div>
+    </section>
+
+    <!-- ============ CÀI ĐẶT ============ -->
+    <section id="panel-settings" class="overlay hidden">
+        <div class="panel glass settings">
+            <h2>Cài đặt</h2>
+            <label class="set-row">
+                <span>Độ nhạy cử chỉ <small>(ngưỡng tin cậy)</small></span>
+                <span class="slider"><input type="range" id="set-thr" min="40" max="90" value="55" /><b id="set-thr-v">55%</b></span>
+            </label>
+            <label class="set-row">
+                <span>Đồ họa game</span>
+                <select id="set-gfx">
+                    <option value="lite" selected>⚡ Tối giản (siêu mượt cho AI)</option>
+                    <option value="full">✨ Đầy đủ (ngày/đêm, sao, rừng)</option>
+                </select>
+            </label>
+            <label class="set-row">
+                <span>Bộ xử lý AI</span>
+                <select id="set-backend">
+                    <option value="auto" selected>Tự động (chọn nhanh nhất)</option>
+                    <option value="webgpu">WebGPU (Card đồ họa)</option>
+                    <option value="wasm">CPU (WASM — đỡ tải GPU)</option>
+                </select>
+            </label>
+            <label class="set-row">
+                <span>Độ khó</span>
+                <select id="set-diff">
+                    <option value="easy">Dễ — ống rộng, chậm</option>
+                    <option value="normal" selected>Bình thường</option>
+                    <option value="hard">Khó — ống hẹp, nhanh</option>
+                </select>
+            </label>
+            <label class="set-row">
+                <span>Giữ chụm tay = vỗ cánh liên tục</span>
+                <input type="checkbox" id="set-repeat" class="switch" />
+            </label>
+            <label class="set-row">
+                <span>Tự tạm dừng khi mất bàn tay</span>
+                <input type="checkbox" id="set-autopause" class="switch" checked />
+            </label>
+            <label class="set-row">
+                <span>Hiện khung xương bàn tay</span>
+                <input type="checkbox" id="set-skeleton" class="switch" checked />
+            </label>
+            <label class="set-row">
+                <span>Tăng sáng ngược đèn <small>(Gamma)</small></span>
+                <input type="checkbox" id="set-lowlight" class="switch" />
+            </label>
+            <label class="set-row">
+                <span>Nhạc nền</span>
+                <input type="checkbox" id="set-music" class="switch" checked />
+            </label>
+            <label class="set-row">
+                <span>Camera</span>
+                <select id="set-camera"><option value="">Mặc định</option></select>
+            </label>
+            <div class="actions">
+                <button class="btn primary" id="btn-settings-close">Xong</button>
+            </div>
+        </div>
+    </section>
+
+    <div id="toast" class="hidden"></div>
+
+    <script type="module" src="./js/main.js?v=2"></script>
+</body>
+</html>
