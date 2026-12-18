@@ -1,11 +1,12 @@
 // =====================================================================
 //  hand-tracker.js — Camera nhẹ 320x240 + ImageBitmap gửi Worker +
 //  phản hồi cử chỉ TỨC THÌ (0 khung trễ!)
+//  (Phiên bản đường dẫn phẳng dùng cho GitHub Pages)
 // =====================================================================
 
 const S = 416;
-const MODEL_URL = new URL("../models/best_v3.onnx", import.meta.url).href;
-const MLP_URL = new URL("../models/gesture_v3_weights.json", import.meta.url).href;
+const MODEL_URL = new URL("./best_v3.onnx", import.meta.url).href;
+const MLP_URL = new URL("./gesture_v3_weights.json", import.meta.url).href;
 const MODEL_SIZE_HINT = 12056509;
 
 const BONES = [
@@ -130,7 +131,7 @@ export class HandTracker {
         this.idxOpen = this.classes.indexOf("Mo_tay");
         this.idxFist = this.classes.indexOf("Nam_dam");
 
-        this.worker = new Worker(new URL("./hand-worker.js?v=2", import.meta.url), { type: "module" });
+        this.worker = new Worker(new URL("./hand-worker.js?v=3", import.meta.url), { type: "module" });
         await new Promise((resolve, reject) => {
             this.worker.onmessage = (e) => {
                 const m = e.data;
